@@ -1,6 +1,8 @@
 import type { CSSProperties } from 'react';
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
+import { useDependencyEffect } from '../../../hooks/useMountEffect';
+import { t } from '../../../i18n';
 import type {
   MultiSelectFieldConfig,
   TableFieldConfig,
@@ -59,6 +61,12 @@ function normalizeMultiValue(value: unknown): string[] {
     return normalized ? [normalized] : [];
   }
   return [];
+}
+
+export function buildRowEntries(rows: Record<string, unknown>[], rowIds: string[]) {
+  return rows.map((row, index) => {
+    return { row, key: rowIds[index] ?? `untracked-${index}` };
+  });
 }
 
 function normalizeRows(
@@ -147,46 +155,33 @@ function getFilteredSelectOptions(
   return options.filter((opt) => !opt.childOf || opt.childOf === filterValue);
 }
 
-function serializeRowKeyValue(value: unknown): string {
-  if (value === null || value === undefined) {
-    return '';
-  }
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    return String(value);
-  }
-  if (Array.isArray(value)) {
-    return value.map((entry) => serializeRowKeyValue(entry)).join('|');
-  }
-
-  try {
-    return JSON.stringify(value) ?? '';
-  } catch {
-    return '[unserializable]';
-  }
-}
-
 export const TableField = ({ field, value, onChange, disabled }: TableFieldProps) => {
   const isDisabled = disabled ?? false;
+  const [rowIds, setRowIds] = useState(() => (value ?? []).map((_, index) => `row-${index}`));
+  const nextRowIdRef = useRef(rowIds.length);
+  const valueLength = (value ?? []).length;
 
   const columns = useMemo(() => field.columns ?? [], [field.columns]);
   const rows = useMemo(() => normalizeTableRows(value ?? [], columns), [value, columns]);
-  const rowEntries = useMemo(() => {
-    const rowOccurrences = new Map<string, number>();
+  const rowEntries = useMemo(() => buildRowEntries(rows, rowIds), [rows, rowIds]);
 
-    return rows.map((row) => {
-      const baseKey = columns
-        .map((col) => `${col.key}:${serializeRowKeyValue(row[col.key])}`)
-        .join('||');
-      const occurrence = rowOccurrences.get(baseKey) ?? 0;
+  useDependencyEffect(() => {
+    setRowIds((currentRowIds) => {
+      if (valueLength > currentRowIds.length) {
+        const newIds = Array.from(
+          { length: valueLength - currentRowIds.length },
+          () => `row-${nextRowIdRef.current++}`,
+        );
+        return [...currentRowIds, ...newIds];
+      }
 
-      rowOccurrences.set(baseKey, occurrence + 1);
+      if (valueLength < currentRowIds.length) {
+        return currentRowIds.slice(0, valueLength);
+      }
 
-      return {
-        row,
-        key: `${baseKey}::${occurrence}`,
-      };
+      return currentRowIds;
     });
-  }, [rows, columns]);
+  }, [valueLength]);
 
   // Use minmax(0, ...) so the grid can shrink inside the settings modal.
   // Use fixed width for delete button column to ensure header/data alignment.
@@ -216,11 +211,14 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
     columns.forEach((col) => {
       newRow[col.key] = defaultCellValue(col);
     });
+    const newRowId = `row-${nextRowIdRef.current++}`;
+    setRowIds((current) => [...current, newRowId]);
     commitRows([...rows, newRow]);
   };
 
   const removeRow = (rowIndex: number) => {
     const next = rows.filter((_, idx) => idx !== rowIndex);
+    setRowIds((current) => current.filter((_, idx) => idx !== rowIndex));
     commitRows(next);
   };
 
@@ -234,7 +232,7 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
           disabled={isDisabled}
           className="hover-action rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {field.addLabel || 'Add'}
+          {field.addLabel || t('Add')}
         </button>
       </div>
     );
@@ -277,7 +275,10 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
                         checked={Boolean(cellValue)}
                         onChange={(e) => updateCell(rowIndex, col.key, e.target.checked)}
                         disabled={isDisabled}
-                        aria-label={`${col.label || col.key} row ${rowIndex + 1}`}
+                        aria-label={t('{column} row {row}', {
+                          column: col.label || col.key,
+                          row: rowIndex + 1,
+                        })}
                         className="h-4 w-4 rounded border-gray-300 text-sky-600 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-60"
                       />
                     </div>
@@ -298,7 +299,7 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
                     {isDisabled ? (
                       <div className="w-full cursor-not-allowed rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm opacity-60 shadow-sm">
                         {options.find((o) => o.value === toPrimitiveString(cellValue))?.label ||
-                          'Select...'}
+                          t('Select...')}
                       </div>
                     ) : (
                       <DropdownList
@@ -307,7 +308,7 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
                         onChange={(val) =>
                           updateCell(rowIndex, col.key, Array.isArray(val) ? val[0] : val)
                         }
-                        placeholder={col.placeholder || 'Select...'}
+                        placeholder={col.placeholder || t('Select...')}
                         widthClassName="w-full"
                       />
                     )}
@@ -332,7 +333,7 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
                   value: selectedValues,
                   options,
                   variant: 'dropdown',
-                  placeholder: col.placeholder || 'Select...',
+                  placeholder: col.placeholder || t('Select...'),
                 };
 
                 return (
@@ -362,7 +363,10 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
                     value={toPrimitiveString(cellValue)}
                     onChange={(e) => updateCell(rowIndex, col.key, e.target.value)}
                     placeholder={col.placeholder}
-                    aria-label={`${col.label || col.key} row ${rowIndex + 1}`}
+                    aria-label={t('{column} row {row}', {
+                      column: col.label || col.key,
+                      row: rowIndex + 1,
+                    })}
                     disabled={isDisabled}
                     className="w-full rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm transition-colors focus:border-sky-500 focus:ring-2 focus:ring-sky-500/50 focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-60"
                   />
@@ -376,7 +380,7 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
                 onClick={() => removeRow(rowIndex)}
                 disabled={isDisabled}
                 className="hover-action rounded-full p-1.5 disabled:cursor-not-allowed disabled:opacity-60"
-                aria-label="Remove row"
+                aria-label={t('Remove row')}
               >
                 <svg
                   className="h-4 w-4"
@@ -402,7 +406,7 @@ export const TableField = ({ field, value, onChange, disabled }: TableFieldProps
         disabled={isDisabled}
         className="hover-action rounded-lg border border-(--border-muted) bg-(--bg-soft) px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {field.addLabel || 'Add'}
+        {field.addLabel || t('Add')}
       </button>
     </div>
   );

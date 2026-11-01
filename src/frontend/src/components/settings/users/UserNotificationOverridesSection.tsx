@@ -1,3 +1,4 @@
+import { t } from '../../../i18n';
 import type { DeliveryPreferencesResponse } from '../../../services/api';
 import type {
   ActionButtonConfig,
@@ -21,18 +22,19 @@ interface UserNotificationOverridesSectionProps {
   userSettings: PerUserSettings;
   setUserSettings: (updater: (prev: PerUserSettings) => PerUserSettings) => void;
   onTestNotificationRoutes?: (routes: Array<Record<string, unknown>>) => Promise<ActionResult>;
+  scope?: 'admin' | 'self';
 }
 
 type NotificationSettingKey = 'USER_NOTIFICATION_ROUTES';
 
 const ROUTE_EVENT_ALL = 'all';
 const USER_ROUTE_EVENT_OPTIONS = [
-  { value: ROUTE_EVENT_ALL, label: 'All' },
-  { value: 'request_created', label: 'New request submitted' },
-  { value: 'request_fulfilled', label: 'Request approved' },
-  { value: 'request_rejected', label: 'Request rejected' },
-  { value: 'download_complete', label: 'Download complete' },
-  { value: 'download_failed', label: 'Download failed' },
+  { value: ROUTE_EVENT_ALL, label: t('All') },
+  { value: 'request_created', label: t('New request submitted') },
+  { value: 'request_fulfilled', label: t('Request approved') },
+  { value: 'request_rejected', label: t('Request rejected') },
+  { value: 'download_complete', label: t('Download complete') },
+  { value: 'download_failed', label: t('Download failed') },
 ];
 const ALLOWED_ROUTE_EVENTS = new Set(USER_ROUTE_EVENT_OPTIONS.map((option) => option.value));
 const ROUTE_EVENT_ORDER = new Map(
@@ -43,44 +45,64 @@ const fallbackRoutesField: TableFieldConfig = {
   type: 'TableField',
   key: 'USER_NOTIFICATION_ROUTES',
   label: '',
-  description:
-    'Create one route per URL. Start with All, then add event-specific routes ' +
-    'for targeted delivery. Need format examples? ' +
-    '[View Apprise URL formats](https://appriseit.com/services/).',
+  description: t(
+    'Create one route per URL. Start with All, then add event-specific routes for targeted delivery. Need format examples? [View Apprise URL formats](https://appriseit.com/services/).',
+  ),
   value: [{ event: [ROUTE_EVENT_ALL], url: '' }],
   columns: [
     {
       key: 'event',
-      label: 'Event',
+      label: t('Event'),
       type: 'multiselect',
       options: USER_ROUTE_EVENT_OPTIONS,
       defaultValue: [ROUTE_EVENT_ALL],
-      placeholder: 'Select events...',
+      placeholder: t('Select events...'),
     },
     {
       key: 'url',
-      label: 'Notification URL',
+      label: t('Notification URL'),
       type: 'text',
-      placeholder: 'e.g. ntfys://ntfy.sh/username-topic',
+      placeholder: t('e.g. ntfys://ntfy.sh/username-topic'),
     },
   ],
-  addLabel: 'Add Route',
-  emptyMessage: 'No routes configured.',
+  addLabel: t('Add Route'),
+  emptyMessage: t('No routes configured.'),
 };
+
+const SELF_ROUTES_DESCRIPTION =
+  'Create one route per URL. Start with All, then add event-specific routes ' +
+  'for targeted delivery. Use {User} or {Email} in the path or query to fill in ' +
+  'your account details, e.g. ntfys://ntfy.sh/shelfmark-{User}. Personal routes can use ' +
+  'ntfy, Gotify, Discord, Slack, Telegram, Pushover and PushBullet. Need format examples? ' +
+  '[View Apprise URL formats](https://appriseit.com/services/).';
+
+// What a user sees above their own routes. The admin's default route is not sent to them (its
+// URL can carry credentials), so the page says that one applies and that their own replace it.
+export function buildSelfRoutesDescription(adminDefaultSet: boolean, overridden: boolean): string {
+  if (!adminDefaultSet) {
+    return SELF_ROUTES_DESCRIPTION;
+  }
+  const note = overridden
+    ? 'The routes below replace the default your administrator set.'
+    : 'Your administrator has set a default route that applies to you until you add your own. ' +
+      'Routes added below replace it.';
+  return `${SELF_ROUTES_DESCRIPTION} ${note}`;
+}
 
 const notificationHeading: HeadingFieldConfig = {
   type: 'HeadingField',
   key: 'notification_preferences_heading',
-  title: 'Notifications',
-  description:
+  title: t('Notifications'),
+  description: t(
     'Personal notification preferences for this user. Reset to inherit global defaults from the Notifications tab.',
+  ),
 };
 
 const testNotificationActionField: ActionButtonConfig = {
   type: 'ActionButton',
   key: 'test_user_notification',
-  label: 'Test Notification',
-  description: 'Send a test notification to the configured personal route URLs.',
+  label: t('Test Notification'),
+  description: t('Send a test notification to the configured personal route URLs.'),
   style: 'primary',
 };
 
@@ -127,10 +149,6 @@ function normalizeRoutesValue(value: unknown): Array<Record<string, unknown>> {
     }
 
     const events = normalizeRouteEvents(row.event);
-    if (events.length === 0) {
-      return;
-    }
-
     const url = toTrimmedTextValue(row.url);
     const key = `${events.join('|')}::${url}`;
     if (seen.has(key)) {
@@ -150,6 +168,7 @@ export const UserNotificationOverridesSection = ({
   userSettings,
   setUserSettings,
   onTestNotificationRoutes,
+  scope = 'admin',
 }: UserNotificationOverridesSectionProps) => {
   if (!notificationPreferences) {
     return null;
@@ -158,7 +177,7 @@ export const UserNotificationOverridesSection = ({
   const fields = notificationPreferences.fields ?? [];
   const globalValues = notificationPreferences.globalValues ?? {};
 
-  const routesField = getFieldByKey(fields, 'USER_NOTIFICATION_ROUTES', fallbackRoutesField);
+  const baseRoutesField = getFieldByKey(fields, 'USER_NOTIFICATION_ROUTES', fallbackRoutesField);
 
   const isOverridden = (key: NotificationSettingKey): boolean => {
     if (
@@ -194,6 +213,17 @@ export const UserNotificationOverridesSection = ({
     }
     return normalizeRoutesValue([]);
   };
+
+  const routesField: TableFieldConfig =
+    scope === 'self'
+      ? {
+          ...baseRoutesField,
+          description: buildSelfRoutesDescription(
+            Boolean(notificationPreferences.adminDefaultRoutesSet),
+            isOverridden('USER_NOTIFICATION_ROUTES'),
+          ),
+        }
+      : baseRoutesField;
 
   const routesValue = readRoutesValue('USER_NOTIFICATION_ROUTES');
 
